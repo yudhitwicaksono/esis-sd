@@ -1,0 +1,1302 @@
+openapi: 3.0.3
+info:
+  title: E-SIS SD REST API
+  version: 1.0.0
+  description: >
+    Spesifikasi OpenAPI 3.0 untuk aplikasi E-SIS (Electronic Student Information System)
+    Sekolah Dasar. Mencakup autentikasi 4 peran (Guru/Admin, Siswa, Orang Tua, Kepala Sekolah),
+    pengelolaan 7 data master, transaksi PPDB, absensi harian, sanksi, nilai mata pelajaran,
+    pengolahan serta validasi rapor semester, dan laporan monitoring.
+
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Server Pengembangan Lokal
+  - url: https://api.esis-sd.example.sch.id/api/v1
+    description: Server Produksi
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Auth
+    description: Autentikasi JWT dan manajemen kata sandi
+  - name: Master Data
+    description: Pengelolaan data acuan (Tahun Ajaran, Kelas, Mapel, Komponen, Sanksi, User, Siswa)
+  - name: PPDB
+    description: Pendaftaran siswa baru, verifikasi berkas, dan penempatan kelas awal
+  - name: Kehadiran
+    description: Pencatatan dan riwayat absensi harian siswa
+  - name: Sanksi
+    description: Pencatatan pelanggaran tata tertib dan status tindak lanjut
+  - name: Nilai
+    description: Input skor per mata pelajaran dan komponen penilaian
+  - name: Rapor
+    description: Generate draf rapor, catatan wali kelas, validasi Kepala Sekolah, dan unduh PDF
+  - name: Laporan
+    description: Laporan operasional, leger nilai, dan dashboard eksekutif Kepala Sekolah
+
+paths:
+  # ==========================================================================
+  # AUTH
+  # ==========================================================================
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Login pengguna
+      description: Autentikasi untuk keempat peran (guru, siswa, orang_tua, kepala_sekolah).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /auth/password:
+    put:
+      tags: [Auth]
+      summary: Ubah kata sandi akun aktif
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password_lama, password_baru]
+              properties:
+                password_lama:
+                  type: string
+                  format: password
+                password_baru:
+                  type: string
+                  format: password
+                  minLength: 8
+      responses:
+        '200':
+          description: Kata sandi berhasil diperbarui
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  # ==========================================================================
+  # MASTER DATA
+  # ==========================================================================
+  /master/tahun-ajaran:
+    get:
+      tags: [Master Data]
+      summary: Daftar tahun ajaran & semester (Guru, Kepsek)
+      responses:
+        '200':
+          description: Daftar tahun ajaran
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TahunAjaran'
+    post:
+      tags: [Master Data]
+      summary: Tambah tahun ajaran baru (Guru/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TahunAjaranInput'
+      responses:
+        '201':
+          description: Tahun ajaran berhasil dibuat
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /master/tahun-ajaran/{id}/aktif:
+    patch:
+      tags: [Master Data]
+      summary: Aktifkan periode tahun ajaran (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Tahun ajaran berhasil diaktifkan
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /master/kelas:
+    get:
+      tags: [Master Data]
+      summary: Daftar kelas & wali kelas (Guru, Kepsek)
+      parameters:
+        - $ref: '#/components/parameters/QueryTahunAjaran'
+      responses:
+        '200':
+          description: Daftar kelas
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Kelas'
+    post:
+      tags: [Master Data]
+      summary: Tambah kelas baru (Guru/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KelasInput'
+      responses:
+        '201':
+          description: Kelas berhasil dibuat
+
+  /master/kelas/{id}:
+    put:
+      tags: [Master Data]
+      summary: Ubah data kelas (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KelasInput'
+      responses:
+        '200':
+          description: Kelas berhasil diperbarui
+    delete:
+      tags: [Master Data]
+      summary: Hapus kelas (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '204':
+          description: Kelas berhasil dihapus
+
+  /master/mata-pelajaran:
+    get:
+      tags: [Master Data]
+      summary: Daftar mata pelajaran SD (Semua Role)
+      parameters:
+        - name: tingkat
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 6
+      responses:
+        '200':
+          description: Daftar mata pelajaran
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MataPelajaran'
+    post:
+      tags: [Master Data]
+      summary: Tambah mata pelajaran (Guru/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MataPelajaranInput'
+      responses:
+        '201':
+          description: Mata pelajaran berhasil dibuat
+
+  /master/mata-pelajaran/{id}:
+    put:
+      tags: [Master Data]
+      summary: Ubah mata pelajaran (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MataPelajaranInput'
+      responses:
+        '200':
+          description: Mata pelajaran berhasil diperbarui
+    delete:
+      tags: [Master Data]
+      summary: Hapus mata pelajaran (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '204':
+          description: Mata pelajaran berhasil dihapus
+
+  /master/komponen-nilai:
+    get:
+      tags: [Master Data]
+      summary: Daftar komponen & bobot penilaian (Guru, Kepsek)
+      responses:
+        '200':
+          description: Daftar komponen nilai
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/KomponenNilai'
+    post:
+      tags: [Master Data]
+      summary: Tambah komponen nilai (Guru/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KomponenNilaiInput'
+      responses:
+        '201':
+          description: Komponen nilai berhasil dibuat
+
+  /master/komponen-nilai/{id}:
+    put:
+      tags: [Master Data]
+      summary: Ubah komponen nilai (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KomponenNilaiInput'
+      responses:
+        '200':
+          description: Komponen nilai berhasil diperbarui
+    delete:
+      tags: [Master Data]
+      summary: Hapus komponen nilai (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '204':
+          description: Komponen nilai berhasil dihapus
+
+  /master/jenis-sanksi:
+    get:
+      tags: [Master Data]
+      summary: Daftar jenis pelanggaran & sanksi (Semua Role)
+      responses:
+        '200':
+          description: Daftar jenis sanksi
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/JenisSanksi'
+    post:
+      tags: [Master Data]
+      summary: Tambah jenis sanksi (Guru/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JenisSanksiInput'
+      responses:
+        '201':
+          description: Jenis sanksi berhasil dibuat
+
+  /master/jenis-sanksi/{id}:
+    put:
+      tags: [Master Data]
+      summary: Ubah jenis sanksi (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JenisSanksiInput'
+      responses:
+        '200':
+          description: Jenis sanksi berhasil diperbarui
+    delete:
+      tags: [Master Data]
+      summary: Hapus jenis sanksi (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '204':
+          description: Jenis sanksi berhasil dihapus
+
+  /master/users:
+    get:
+      tags: [Master Data]
+      summary: Daftar pengguna sistem (Guru/Admin)
+      parameters:
+        - name: role
+          in: query
+          schema:
+            type: string
+            enum: [guru, siswa, orang_tua, kepala_sekolah]
+      responses:
+        '200':
+          description: Daftar pengguna
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+    post:
+      tags: [Master Data]
+      summary: Tambah akun pengguna (Guru/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInput'
+      responses:
+        '201':
+          description: Pengguna berhasil dibuat
+
+  /master/users/{id}:
+    put:
+      tags: [Master Data]
+      summary: Ubah akun pengguna (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInput'
+      responses:
+        '200':
+          description: Pengguna berhasil diperbarui
+    delete:
+      tags: [Master Data]
+      summary: Nonaktifkan/hapus pengguna (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '204':
+          description: Pengguna berhasil dihapus
+
+  /master/siswa:
+    get:
+      tags: [Master Data]
+      summary: Daftar siswa aktif (Guru, Kepsek)
+      parameters:
+        - $ref: '#/components/parameters/QueryKelas'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [aktif, pindah, lulus]
+      responses:
+        '200':
+          description: Daftar siswa
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Siswa'
+    post:
+      tags: [Master Data]
+      summary: Tambah data induk siswa (Guru/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SiswaInput'
+      responses:
+        '201':
+          description: Siswa berhasil dibuat
+
+  /master/siswa/{id}:
+    put:
+      tags: [Master Data]
+      summary: Ubah data siswa (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SiswaInput'
+      responses:
+        '200':
+          description: Data siswa berhasil diperbarui
+    delete:
+      tags: [Master Data]
+      summary: Hapus data siswa (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '204':
+          description: Data siswa berhasil dihapus
+
+  # ==========================================================================
+  # TRANSAKSI: PPDB, KEHADIRAN, SANKSI, NILAI
+  # ==========================================================================
+  /ppdb/daftar:
+    post:
+      tags: [PPDB]
+      summary: Ajukan pendaftaran siswa baru (Orang Tua, Guru)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PpdbDaftarRequest'
+      responses:
+        '201':
+          description: Pendaftaran berhasil dicatat dengan status menunggu
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /ppdb:
+    get:
+      tags: [PPDB]
+      summary: Daftar pendaftaran PPDB (Guru, Kepsek, Orang Tua)
+      description: Orang Tua hanya melihat data pendaftaran miliknya sendiri.
+      parameters:
+        - $ref: '#/components/parameters/QueryTahunAjaran'
+        - name: status_verifikasi
+          in: query
+          schema:
+            type: string
+            enum: [menunggu, diterima, ditolak]
+      responses:
+        '200':
+          description: Daftar pendaftaran PPDB
+
+  /ppdb/{id}/verifikasi:
+    patch:
+      tags: [PPDB]
+      summary: Verifikasi berkas PPDB & penempatan kelas (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PpdbVerifikasiRequest'
+      responses:
+        '200':
+          description: Status PPDB berhasil diverifikasi (dan dikonversi ke siswa jika diterima)
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /kehadiran/batch:
+    post:
+      tags: [Kehadiran]
+      summary: Input atau perbarui absensi harian satu kelas (Guru/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KehadiranBatchRequest'
+      responses:
+        '200':
+          description: Absensi harian kelas berhasil disimpan
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /kehadiran:
+    get:
+      tags: [Kehadiran]
+      summary: Riwayat kehadiran siswa (Semua Role)
+      description: Siswa melihat data pribadi; Orang Tua melihat data anak; Guru/Kepsek dapat memfilter per kelas.
+      parameters:
+        - $ref: '#/components/parameters/QueryKelas'
+        - $ref: '#/components/parameters/QueryTahunAjaran'
+        - name: id_siswa
+          in: query
+          schema:
+            type: integer
+        - name: tanggal
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Daftar catatan kehadiran
+
+  /sanksi:
+    get:
+      tags: [Sanksi]
+      summary: Riwayat pelanggaran & sanksi siswa (Semua Role)
+      parameters:
+        - $ref: '#/components/parameters/QueryTahunAjaran'
+        - name: id_siswa
+          in: query
+          schema:
+            type: integer
+        - name: status_tindak_lanjut
+          in: query
+          schema:
+            type: string
+            enum: [dicatat, dipanggil_ortu, selesai]
+      responses:
+        '200':
+          description: Daftar riwayat sanksi siswa
+    post:
+      tags: [Sanksi]
+      summary: Catat pelanggaran & sanksi baru (Guru/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SanksiCreateRequest'
+      responses:
+        '201':
+          description: Catatan sanksi berhasil disimpan
+
+  /sanksi/{id}/tindak-lanjut:
+    patch:
+      tags: [Sanksi]
+      summary: Perbarui status tindak lanjut sanksi (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SanksiTindakLanjutRequest'
+      responses:
+        '200':
+          description: Status tindak lanjut berhasil diperbarui
+
+  /nilai/batch:
+    post:
+      tags: [Nilai]
+      summary: Input atau perbarui nilai satu mapel & komponen untuk satu kelas (Guru/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NilaiBatchRequest'
+      responses:
+        '200':
+          description: Nilai mata pelajaran berhasil disimpan
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /nilai:
+    get:
+      tags: [Nilai]
+      summary: Daftar nilai mata pelajaran (Semua Role)
+      parameters:
+        - $ref: '#/components/parameters/QueryTahunAjaran'
+        - name: id_siswa
+          in: query
+          schema:
+            type: integer
+        - name: id_mapel
+          in: query
+          schema:
+            type: integer
+        - name: id_komponen
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Daftar nilai mata pelajaran
+
+  # ==========================================================================
+  # RAPOR SEMESTER
+  # ==========================================================================
+  /rapor/generate:
+    post:
+      tags: [Rapor]
+      summary: Generate draf rapor semester per kelas (Guru/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RaporGenerateRequest'
+      responses:
+        '200':
+          description: Draf rapor semester berhasil dihitung dan dibuat
+
+  /rapor/{id}/catatan:
+    patch:
+      tags: [Rapor]
+      summary: Isi catatan wali kelas & status kenaikan kelas (Guru/Admin)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RaporCatatanRequest'
+      responses:
+        '200':
+          description: Catatan wali kelas berhasil disimpan
+
+  /rapor/{id}/validasi:
+    patch:
+      tags: [Rapor]
+      summary: Validasi & pengesahan rapor semester (Kepala Sekolah)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RaporValidasiRequest'
+      responses:
+        '200':
+          description: Status validasi rapor diperbarui (disahkan atau dikembalikan ke draft)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RaporDetail'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /rapor/{id}:
+    get:
+      tags: [Rapor]
+      summary: Detail rapor semester siswa (Semua Role)
+      description: Siswa dan Orang Tua hanya dapat mengakses rapor dengan status_validasi = disahkan.
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: Detail rapor semester
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RaporDetail'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /rapor/{id}/pdf:
+    get:
+      tags: [Rapor]
+      summary: Unduh dokumen rapor resmi PDF (Semua Role)
+      parameters:
+        - $ref: '#/components/parameters/PathId'
+      responses:
+        '200':
+          description: File PDF rapor semester
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+
+  # ==========================================================================
+  # LAPORAN & MONITORING
+  # ==========================================================================
+  /laporan/ppdb:
+    get:
+      tags: [Laporan]
+      summary: Laporan rekap pendaftaran siswa baru (Guru, Kepsek)
+      parameters:
+        - $ref: '#/components/parameters/QueryTahunAjaran'
+      responses:
+        '200':
+          description: Rekap statistik PPDB
+
+  /laporan/kehadiran:
+    get:
+      tags: [Laporan]
+      summary: Laporan rekapitulasi kehadiran bulanan/semesteran (Guru, Kepsek)
+      parameters:
+        - $ref: '#/components/parameters/QueryTahunAjaran'
+        - $ref: '#/components/parameters/QueryKelas'
+        - name: bulan
+          in: query
+          schema:
+            type: string
+            example: "2026-12"
+      responses:
+        '200':
+          description: Rekap kehadiran siswa
+
+  /laporan/sanksi:
+    get:
+      tags: [Laporan]
+      summary: Laporan kedisiplinan & riwayat sanksi (Guru, Kepsek)
+      parameters:
+        - $ref: '#/components/parameters/QueryTahunAjaran'
+        - $ref: '#/components/parameters/QueryKelas'
+      responses:
+        '200':
+          description: Rekap pelanggaran dan sanksi
+
+  /laporan/leger-nilai:
+    get:
+      tags: [Laporan]
+      summary: Laporan leger nilai seluruh mapel per kelas (Guru, Kepsek)
+      parameters:
+        - $ref: '#/components/parameters/QueryTahunAjaran'
+        - $ref: '#/components/parameters/QueryKelas'
+      responses:
+        '200':
+          description: Leger nilai kelas dan analisis ketuntasan KKM
+
+  /laporan/dashboard-kepsek:
+    get:
+      tags: [Laporan]
+      summary: Dashboard ringkasan eksekutif sekolah (Kepala Sekolah)
+      parameters:
+        - $ref: '#/components/parameters/QueryTahunAjaran'
+      responses:
+        '200':
+          description: Ringkasan statistik siswa aktif, kehadiran rata-rata, tren nilai, dan kasus sanksi
+
+# ============================================================================
+# COMPONENTS
+# ============================================================================
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    PathId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+    QueryTahunAjaran:
+      name: id_tahun_ajaran
+      in: query
+      schema:
+        type: integer
+    QueryKelas:
+      name: id_kelas
+      in: query
+      schema:
+        type: integer
+
+  responses:
+    UnauthorizedError:
+      description: Token JWT tidak valid atau kedaluwarsa
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    ForbiddenError:
+      description: Peran pengguna tidak memiliki hak akses untuk endpoint ini
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    ValidationError:
+      description: Kesalahan validasi data masukan
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+
+  schemas:
+    ApiError:
+      type: object
+      properties:
+        status:
+          type: integer
+          example: 400
+        message:
+          type: string
+          example: "Data masukan tidak valid"
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          example: "guru.budi"
+        password:
+          type: string
+          format: password
+          example: "Rahasia123!"
+
+    LoginResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          example: "Bearer"
+        user:
+          $ref: '#/components/schemas/User'
+
+    User:
+      type: object
+      properties:
+        id_user:
+          type: integer
+        username:
+          type: string
+        role:
+          type: string
+          enum: [guru, siswa, orang_tua, kepala_sekolah]
+        nama_lengkap:
+          type: string
+        email:
+          type: string
+          nullable: true
+        no_hp:
+          type: string
+          nullable: true
+        status_aktif:
+          type: boolean
+
+    UserInput:
+      type: object
+      required: [username, password, role, nama_lengkap]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+        role:
+          type: string
+          enum: [guru, siswa, orang_tua, kepala_sekolah]
+        nama_lengkap:
+          type: string
+        email:
+          type: string
+        no_hp:
+          type: string
+
+    TahunAjaran:
+      type: object
+      properties:
+        id_tahun_ajaran:
+          type: integer
+        tahun:
+          type: string
+          example: "2026/2027"
+        semester:
+          type: string
+          enum: [Ganjil, Genap]
+        is_aktif:
+          type: boolean
+
+    TahunAjaranInput:
+      type: object
+      required: [tahun, semester]
+      properties:
+        tahun:
+          type: string
+          example: "2026/2027"
+        semester:
+          type: string
+          enum: [Ganjil, Genap]
+        is_aktif:
+          type: boolean
+          default: false
+
+    Kelas:
+      type: object
+      properties:
+        id_kelas:
+          type: integer
+        nama_kelas:
+          type: string
+          example: "1A"
+        tingkat:
+          type: integer
+          minimum: 1
+          maximum: 6
+        id_wali_kelas:
+          type: integer
+        id_tahun_ajaran:
+          type: integer
+        kapasitas:
+          type: integer
+
+    KelasInput:
+      type: object
+      required: [nama_kelas, tingkat, id_wali_kelas, id_tahun_ajaran]
+      properties:
+        nama_kelas:
+          type: string
+        tingkat:
+          type: integer
+          minimum: 1
+          maximum: 6
+        id_wali_kelas:
+          type: integer
+        id_tahun_ajaran:
+          type: integer
+        kapasitas:
+          type: integer
+          default: 30
+
+    MataPelajaran:
+      type: object
+      properties:
+        id_mapel:
+          type: integer
+        kode_mapel:
+          type: string
+          example: "MTK-1"
+        nama_mapel:
+          type: string
+          example: "Matematika"
+        tingkat:
+          type: integer
+          minimum: 1
+          maximum: 6
+        kkm:
+          type: number
+          format: double
+          example: 70.0
+
+    MataPelajaranInput:
+      type: object
+      required: [kode_mapel, nama_mapel, tingkat, kkm]
+      properties:
+        kode_mapel:
+          type: string
+        nama_mapel:
+          type: string
+        tingkat:
+          type: integer
+          minimum: 1
+          maximum: 6
+        kkm:
+          type: number
+          minimum: 0
+          maximum: 100
+
+    KomponenNilai:
+      type: object
+      properties:
+        id_komponen:
+          type: integer
+        nama_komponen:
+          type: string
+          example: "UTS"
+        bobot_persen:
+          type: number
+          example: 30.0
+
+    KomponenNilaiInput:
+      type: object
+      required: [nama_komponen, bobot_persen]
+      properties:
+        nama_komponen:
+          type: string
+        bobot_persen:
+          type: number
+          exclusiveMinimum: true
+          minimum: 0
+          maximum: 100
+
+    JenisSanksi:
+      type: object
+      properties:
+        id_jenis_sanksi:
+          type: integer
+        nama_pelanggaran:
+          type: string
+        kategori:
+          type: string
+          enum: [ringan, sedang, berat]
+        poin:
+          type: integer
+        bentuk_sanksi:
+          type: string
+
+    JenisSanksiInput:
+      type: object
+      required: [nama_pelanggaran, kategori, poin, bentuk_sanksi]
+      properties:
+        nama_pelanggaran:
+          type: string
+        kategori:
+          type: string
+          enum: [ringan, sedang, berat]
+        poin:
+          type: integer
+          minimum: 0
+        bentuk_sanksi:
+          type: string
+
+    Siswa:
+      type: object
+      properties:
+        id_siswa:
+          type: integer
+        nisn:
+          type: string
+        id_user_siswa:
+          type: integer
+        id_user_ortu:
+          type: integer
+        id_kelas:
+          type: integer
+        nama_siswa:
+          type: string
+        jenis_kelamin:
+          type: string
+          enum: [L, P]
+        tgl_lahir:
+          type: string
+          format: date
+        alamat:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [aktif, pindah, lulus]
+
+    SiswaInput:
+      type: object
+      required: [nisn, id_user_siswa, id_user_ortu, id_kelas, nama_siswa, jenis_kelamin, tgl_lahir]
+      properties:
+        nisn:
+          type: string
+        id_user_siswa:
+          type: integer
+        id_user_ortu:
+          type: integer
+        id_kelas:
+          type: integer
+        nama_siswa:
+          type: string
+        jenis_kelamin:
+          type: string
+          enum: [L, P]
+        tgl_lahir:
+          type: string
+          format: date
+        alamat:
+          type: string
+        status:
+          type: string
+          enum: [aktif, pindah, lulus]
+          default: aktif
+
+    PpdbDaftarRequest:
+      type: object
+      required: [id_tahun_ajaran, nama_calon, nik, tgl_lahir, nama_ortu, no_hp_ortu]
+      properties:
+        id_tahun_ajaran:
+          type: integer
+        nama_calon:
+          type: string
+        nik:
+          type: string
+        tgl_lahir:
+          type: string
+          format: date
+        nama_ortu:
+          type: string
+        no_hp_ortu:
+          type: string
+        alamat:
+          type: string
+        berkas_url:
+          type: string
+          format: uri
+
+    PpdbVerifikasiRequest:
+      type: object
+      required: [status_verifikasi]
+      properties:
+        status_verifikasi:
+          type: string
+          enum: [diterima, ditolak]
+        catatan_verifikasi:
+          type: string
+        penempatan_awal:
+          type: object
+          description: Wajib diisi jika status_verifikasi = diterima
+          properties:
+            id_kelas:
+              type: integer
+            nisn:
+              type: string
+            jenis_kelamin:
+              type: string
+              enum: [L, P]
+            buat_akun_otomatis:
+              type: boolean
+              default: true
+
+    KehadiranBatchRequest:
+      type: object
+      required: [id_kelas, id_tahun_ajaran, tanggal, items]
+      properties:
+        id_kelas:
+          type: integer
+        id_tahun_ajaran:
+          type: integer
+        tanggal:
+          type: string
+          format: date
+        items:
+          type: array
+          items:
+            type: object
+            required: [id_siswa, status]
+            properties:
+              id_siswa:
+                type: integer
+              status:
+                type: string
+                enum: [H, S, I, A]
+              keterangan:
+                type: string
+                nullable: true
+
+    SanksiCreateRequest:
+      type: object
+      required: [id_siswa, id_jenis_sanksi, id_tahun_ajaran, tanggal]
+      properties:
+        id_siswa:
+          type: integer
+        id_jenis_sanksi:
+          type: integer
+        id_tahun_ajaran:
+          type: integer
+        tanggal:
+          type: string
+          format: date
+        catatan:
+          type: string
+        status_tindak_lanjut:
+          type: string
+          enum: [dicatat, dipanggil_ortu, selesai]
+          default: dicatat
+
+    SanksiTindakLanjutRequest:
+      type: object
+      required: [status_tindak_lanjut]
+      properties:
+        status_tindak_lanjut:
+          type: string
+          enum: [dicatat, dipanggil_ortu, selesai]
+        catatan:
+          type: string
+
+    NilaiBatchRequest:
+      type: object
+      required: [id_mapel, id_komponen, id_tahun_ajaran, items]
+      properties:
+        id_mapel:
+          type: integer
+        id_komponen:
+          type: integer
+        id_tahun_ajaran:
+          type: integer
+        items:
+          type: array
+          items:
+            type: object
+            required: [id_siswa, skor]
+            properties:
+              id_siswa:
+                type: integer
+              skor:
+                type: number
+                minimum: 0
+                maximum: 100
+              deskripsi_capaian:
+                type: string
+
+    RaporGenerateRequest:
+      type: object
+      required: [id_kelas, id_tahun_ajaran]
+      properties:
+        id_kelas:
+          type: integer
+        id_tahun_ajaran:
+          type: integer
+
+    RaporCatatanRequest:
+      type: object
+      properties:
+        catatan_wali_kelas:
+          type: string
+        status_kenaikan:
+          type: string
+          enum: [proses, naik, tinggal]
+
+    RaporValidasiRequest:
+      type: object
+      required: [status_validasi]
+      properties:
+        status_validasi:
+          type: string
+          enum: [draft, disahkan]
+        catatan_kepsek:
+          type: string
+
+    RaporDetail:
+      type: object
+      properties:
+        id_rapor:
+          type: integer
+        id_siswa:
+          type: integer
+        id_kelas:
+          type: integer
+        id_tahun_ajaran:
+          type: integer
+        rata_rata_nilai:
+          type: number
+        total_sakit:
+          type: integer
+        total_izin:
+          type: integer
+        total_alpa:
+          type: integer
+        catatan_wali_kelas:
+          type: string
+          nullable: true
+        status_kenaikan:
+          type: string
+          enum: [proses, naik, tinggal]
+        status_validasi:
+          type: string
+          enum: [draft, disahkan]
+        id_kepsek:
+          type: integer
+          nullable: true
+        tgl_sah:
+          type: string
+          format: date-time
+          nullable: true
