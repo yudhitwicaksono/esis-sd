@@ -120,6 +120,25 @@ export default function App() {
     loadSession();
   }, [loadSession]);
 
+  // Heartbeat for 1-click launcher auto-stop when browser tab is closed
+  useEffect(() => {
+    const sendBeat = () => {
+      fetch('/api/v1/heartbeat', { method: 'POST' }).catch(() => {});
+    };
+    sendBeat();
+    const timer = setInterval(sendBeat, 3000);
+    const handleBye = () => {
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon('/api/v1/heartbeat/bye');
+      }
+    };
+    window.addEventListener('pagehide', handleBye);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('pagehide', handleBye);
+    };
+  }, []);
+
   function handleLoginSuccess(loggedUser) {
     setUser(loggedUser);
     setActiveTab('dashboard');
